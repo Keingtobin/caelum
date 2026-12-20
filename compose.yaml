@@ -11,12 +11,36 @@ services:
     ports:
       - "127.0.0.1:8080:80"
 
+  db:
+    image: postgis/postgis:18-3.7
+    container_name: caelum-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    # Docker's port rules bypass ufw, so binding to 127.0.0.1 is what
+    # keeps Postgres off the network. Remote access goes through SSH.
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   tunnel:
     image: cloudflare/cloudflared:latest
     container_name: caelum-tunnel
     restart: unless-stopped
+    profiles: [tunnel]
     command: tunnel --no-autoupdate run
     environment:
-      - TUNNEL_TOKEN=${TUNNEL_TOKEN:?Set TUNNEL_TOKEN in .env}
+      - TUNNEL_TOKEN
     depends_on:
       - web
+
+volumes:
+  pgdata:
