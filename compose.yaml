@@ -42,5 +42,13 @@ services:
     depends_on:
       - web
 
+  backend-test:
+    build:
+      context: ./backend
+      target: test
+    profiles: [test]
+    volumes:
+      - ./backend:/app
+
 volumes:
   pgdata:
