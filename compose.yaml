@@ -27,7 +27,7 @@ services:
 
   db:
     <<: *hardening
-    image: postgis/postgis:18-3.7@sha256:5444531ee802df86c55f9c9b36f95b1c56b99768278c48105e9e927fe8359a7a
+    image: &postgis-image postgis/postgis:18-3.7@sha256:5444531ee802df86c55f9c9b36f95b1c56b99768278c48105e9e927fe8359a7a
     user: postgres
     mem_limit: 1g
     pids_limit: 200
@@ -87,17 +87,44 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy
+
+  test-db:
+    image: *postgis-image
+    profiles: [test]
+    networks: [test]
+    tmpfs:
+      - /var/lib/postgresql
+    environment: &test-db-settings
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: test
+    # Checked over TCP because the image first starts a temporary server
+    # on the socket only, while it sets the database up.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
 
   backend-test:
     build:
       context: ./backend
       target: test
     profiles: [test]
+    networks: [test]
     volumes:
       - ./backend:/app
+    environment:
+      <<: *test-db-settings
+      POSTGRES_HOST: test-db
+      APP_DB_PASSWORD: "it's 100% a:test"
+    depends_on:
+      test-db:
+        condition: service_healthy
 
 networks:
   frontend:
@@ -109,6 +136,8 @@ networks:
   egress:
     driver_opts:
       com.docker.network.bridge.name: br-caelum-out
+  test:
+    internal: true
 
 volumes:
   pgdata:
