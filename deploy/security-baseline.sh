@@ -100,12 +100,13 @@ check_container_reach() {
         return
     fi
 
-    local router server
+    local router server database
     router="$(ip route show default | awk '{print $3; exit}')"
     server="$(ip route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')"
+    database="$(docker inspect caelum-db --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
 
     probe "itself (control, should connect)" 127.0.0.1 80
-    probe "database" db 5432
+    probe "database" "$database" 5432
     probe "router DNS" "$router" 53
     probe "router admin page" "$router" 80
     probe "router admin page (HTTPS)" "$router" 443

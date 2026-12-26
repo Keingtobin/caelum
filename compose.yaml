@@ -1,6 +1,20 @@
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
 services:
   web:
-    image: nginx:alpine
+    <<: *hardening
+    image: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    user: nginx
+    mem_limit: 128m
+    pids_limit: 100
+    networks: [edge]
+    tmpfs:
+      - /run:uid=101,gid=101,mode=755
+      - /tmp
+      - /var/cache/nginx:uid=101,gid=101,mode=755
     container_name: caelum-web
     restart: unless-stopped
     volumes:
@@ -12,7 +26,15 @@ services:
       - "127.0.0.1:8080:80"
 
   db:
-    image: postgis/postgis:18-3.7
+    <<: *hardening
+    image: postgis/postgis:18-3.7@sha256:5444531ee802df86c55f9c9b36f95b1c56b99768278c48105e9e927fe8359a7a
+    user: postgres
+    mem_limit: 1g
+    pids_limit: 200
+    networks: [data]
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
     container_name: caelum-db
     restart: unless-stopped
     environment:
@@ -32,7 +54,11 @@ services:
       retries: 10
 
   tunnel:
-    image: cloudflare/cloudflared:latest
+    <<: *hardening
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    mem_limit: 256m
+    pids_limit: 200
+    networks: [edge]
     container_name: caelum-tunnel
     restart: unless-stopped
     profiles: [tunnel]
@@ -49,6 +75,10 @@ services:
     profiles: [test]
     volumes:
       - ./backend:/app
+
+networks:
+  edge:
+  data:
 
 volumes:
   pgdata:
