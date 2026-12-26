@@ -1,0 +1,99 @@
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AlertCollection } from "./alerts";
+import { App } from "./App";
+
+vi.mock("./AlertMap", () => ({
+  AlertMap: ({ alerts, onSelect }: { alerts: AlertCollection; onSelect: (ids: string[]) => void }) => (
+    <button type="button" onClick={() => onSelect(alerts.features.map(({ properties }) => properties.id))}>
+      map with {alerts.features.length} alerts
+    </button>
+  ),
+}));
+
+function alert(id: string, severity: string, description = "Details") {
+  return {
+    type: "Feature" as const,
+    geometry: null,
+    properties: {
+      id, severity, description,
+      event: `${severity} event`, headline: null, instruction: null, area_desc: "Somewhere",
+      sender_name: "NWS Test", urgency: "Expected", certainty: "Likely",
+      sent: "2026-12-26T10:00:00Z", onset: null, expires: "2026-12-27T10:00:00Z", ends: null,
+    },
+  };
+}
+
+function serve(lastSyncedAt: string | null, ...features: ReturnType<typeof alert>[]) {
+  const body = { type: "FeatureCollection", last_synced_at: lastSyncedAt, features };
+  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify(body)));
+}
+
+beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("App", () => {
+  it("shows how many alerts are active", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"), alert("b", "Minor"));
+    render(<App />);
+    expect(await screen.findByText(/2 active alerts · updated just now/)).toBeInTheDocument();
+  });
+
+  it("warns when the data is old", async () => {
+    serve(new Date(Date.now() - 20 * 60_000).toISOString(), alert("a", "Severe"));
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Last updated 20 min ago");
+  });
+
+  it("says so when alerts cannot be loaded", async () => {
+    vi.mocked(fetch).mockResolvedValue(new Response("", { status: 502 }));
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not be loaded");
+  });
+
+  it("keeps showing alerts, with a warning, when a refresh fails", async () => {
+    vi.useFakeTimers();
+    serve(new Date().toISOString(), alert("a", "Severe"));
+    render(<App />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    vi.mocked(fetch).mockRejectedValue(new TypeError("offline"));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(screen.getByText("map with 1 alerts")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("may be out of date");
+  });
+
+  it("hides a severity when it is unticked", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"), alert("b", "Minor"));
+    render(<App />);
+    await screen.findByText("map with 2 alerts");
+    await userEvent.click(screen.getByRole("checkbox", { name: /Minor/ }));
+    expect(screen.getByText("map with 1 alerts")).toBeInTheDocument();
+  });
+
+  it("lists selected alerts, most severe first, and closes with Escape", async () => {
+    serve(new Date().toISOString(), alert("a", "Minor"), alert("b", "Extreme"));
+    render(<App />);
+    await userEvent.click(await screen.findByText("map with 2 alerts"));
+
+    expect(screen.getByRole("heading", { name: "2 alerts here" })).toHaveFocus();
+    expect(screen.getAllByText(/ event$/).map((node) => node.textContent)).toEqual(["Extreme event", "Minor event"]);
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByText("2 alerts here")).not.toBeInTheDocument();
+  });
+
+  it("shows alert text as text, never as HTML", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe", "<img src=x onerror=alert(1)>"));
+    const { container } = render(<App />);
+    await userEvent.click(await screen.findByText("map with 1 alerts"));
+
+    expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
+    expect(container.querySelector("img")).toBeNull();
+  });
+});

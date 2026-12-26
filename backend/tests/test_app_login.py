@@ -18,7 +18,7 @@ INSERT_ALERT = """
 def test_app_can_read_and_write_alerts(app_engine: Engine):
     with app_engine.begin() as connection:
         connection.execute(text(INSERT_ALERT))
-        connection.execute(text("INSERT INTO alert_zones VALUES ('test-alert', 'COZ001')"))
+        connection.execute(text("INSERT INTO alert_zones (alert_id, kind, code) VALUES ('test-alert', 'forecast', 'COZ001')"))
         connection.execute(text("UPDATE alerts SET severity = 'Severe'"))
         assert connection.scalar(text("SELECT severity FROM alerts")) == "Severe"
 
@@ -47,6 +47,7 @@ def test_feed_status_only_ever_has_one_row(app_engine: Engine):
     "DROP TABLE alerts CASCADE",
     "TRUNCATE alerts CASCADE",
     "DELETE FROM feed_status",
+    "DELETE FROM zones",
     "ALTER TABLE alerts ADD COLUMN extra text",
     "CREATE TABLE extra (id int)",
     "SELECT * FROM alembic_version",

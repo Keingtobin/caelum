@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from geoalchemy2 import Geometry, WKBElement
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, MetaData
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, MetaData
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 NAMING_CONVENTION = {
@@ -51,14 +51,30 @@ class AlertRecord(Base):
 
 class AlertZone(Base):
     __tablename__ = "alert_zones"
+    __table_args__ = (Index("ix_alert_zones_kind_code", "kind", "code"),)
 
     alert_id: Mapped[str] = mapped_column(
         ForeignKey("alerts.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    ugc: Mapped[str] = mapped_column(primary_key=True, index=True)
+    kind: Mapped[str] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(primary_key=True)
 
     alert: Mapped[AlertRecord] = relationship(back_populates="zones")
+
+
+class Zone(Base):
+    __tablename__ = "zones"
+
+    kind: Mapped[str] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    geometry: Mapped[WKBElement] = mapped_column(
+        Geometry("MULTIPOLYGON", srid=4326, spatial_index=False),
+    )
+    simplified: Mapped[WKBElement] = mapped_column(
+        Geometry("MULTIPOLYGON", srid=4326, spatial_index=False),
+    )
 
 
 class FeedStatus(Base):

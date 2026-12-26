@@ -1,22 +1,27 @@
 import json
 import logging
+import os
+import signal
 import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from threading import Event
 from typing import Any
 
 import httpx
-from sqlalchemy import delete, func, select
-from sqlalchemy.exc import DataError, IntegrityError, InternalError, ProgrammingError
+from sqlalchemy import Engine, delete, func, select
+from sqlalchemy.exc import DataError, IntegrityError, InternalError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
+from caelum.db import create_db_engine
 from caelum.models import AlertRecord, AlertZone, FeedStatus
-from caelum.nws import Alert, FeedError
+from caelum.nws import Alert, FeedError, parse_feed
 
 logger = logging.getLogger(__name__)
 
 FEED_URL = "https://api.weather.gov/alerts/active"
 FEED_PARAMS = {"region_type": "land"}
+POLL_INTERVAL_SECONDS = 60
 STALL_TIMEOUT_SECONDS = 10
 DOWNLOAD_TIMEOUT_SECONDS = 30
 MAX_FEED_BYTES = 20 * 1024 * 1024
@@ -76,13 +81,13 @@ class SyncResult:
 
 def save_alert(session: Session, alert: Alert) -> None:
     values = asdict(alert)
-    zone_codes = set(values.pop("ugc"))
+    zones = set(values.pop("zones"))
     geometry = values.pop("geometry")
     session.merge(
         AlertRecord(
             **values,
             geometry=func.ST_GeomFromGeoJSON(json.dumps(geometry)) if geometry else None,
-            zones=[AlertZone(alert_id=alert.id, ugc=code) for code in zone_codes],
+            zones=[AlertZone(alert_id=alert.id, kind=zone.kind, code=zone.code) for zone in zones],
         )
     )
 
@@ -113,3 +118,46 @@ def sync_alerts(session: Session, alerts: list[Alert]) -> SyncResult:
     session.execute(delete(AlertRecord).where(AlertRecord.id.in_(removed_ids)))
     session.merge(FeedStatus(id=1, last_synced_at=datetime.now(UTC)))
     return SyncResult(added, updated, len(removed_ids), rejected)
+
+
+def poll_once(client: httpx.Client, engine: Engine) -> SyncResult:
+    alerts = parse_feed(fetch_feed(client))
+    with Session(engine) as session, session.begin():
+        return sync_alerts(session, alerts)
+
+
+def poll_until_stopped(client: httpx.Client, engine: Engine, stop: Event) -> None:
+    while not stop.is_set():
+        try:
+            result = poll_once(client, engine)
+        except (FeedError, OperationalError) as error:
+            logger.error("Round failed, keeping the existing alerts: %s", error)
+        else:
+            logger.info(
+                "Synced: added %d, updated %d, removed %d, rejected %d",
+                result.added, result.updated, result.removed, result.rejected,
+            )
+        stop.wait(POLL_INTERVAL_SECONDS)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    contact = os.environ.get("NWS_CONTACT")
+    if not contact:
+        raise SystemExit("Set NWS_CONTACT to an email address NWS can reach you at")
+
+    stop = Event()
+    for signal_number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signal_number, lambda *_: stop.set())
+
+    engine = create_db_engine(statement_timeout_seconds=30)
+    with create_client(contact) as client:
+        poll_until_stopped(client, engine, stop)
+    engine.dispose()
+    logger.info("Stopped")
+
+
+if __name__ == "__main__":
+    main()

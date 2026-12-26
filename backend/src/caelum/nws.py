@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +19,11 @@ MALFORMED_ALERT_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
 
 class FeedError(Exception):
     pass
+
+
+class ZoneRef(NamedTuple):
+    kind: str
+    code: str
 
 
 @dataclass(frozen=True)
@@ -40,8 +45,13 @@ class Alert:
     onset: datetime | None
     expires: datetime
     ends: datetime | None
-    ugc: tuple[str, ...]
+    zones: tuple[ZoneRef, ...]
     geometry: dict[str, Any] | None
+
+
+def parse_zone_url(url: str) -> ZoneRef:
+    _, kind, code = url.rsplit("/", 2)
+    return ZoneRef(kind, code)
 
 
 def parse_alert(feature: dict[str, Any]) -> Alert:
@@ -66,13 +76,13 @@ def parse_alert(feature: dict[str, Any]) -> Alert:
         onset=datetime.fromisoformat(onset) if onset else None,
         expires=datetime.fromisoformat(properties["expires"]),
         ends=datetime.fromisoformat(ends) if ends else None,
-        ugc=tuple(properties["geocode"]["UGC"]),
+        zones=tuple(parse_zone_url(url) for url in properties["affectedZones"]),
         geometry=feature.get("geometry"),
     )
 
 
 def is_conus(alert: Alert) -> bool:
-    return any(code[:2] in CONUS_STATES for code in alert.ugc)
+    return any(zone.code[:2] in CONUS_STATES for zone in alert.zones)
 
 
 def parse_feed(feed: dict[str, Any]) -> list[Alert]:

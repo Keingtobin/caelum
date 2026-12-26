@@ -10,12 +10,22 @@ unset XDG_CONFIG_HOME XDG_STATE_HOME
 export GIT_CONFIG_NOSYSTEM=1
 signers="$HOME/.config/caelum/allowed_signers"
 docker_log="$work/docker.log"
+ci_reply="$work/ci-reply"
 failures=0
 
-create_fake_docker() {
+create_fake_commands() {
     mkdir -p "$work/bin"
-    printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n' "$docker_log" > "$work/bin/docker"
-    chmod +x "$work/bin/docker"
+    cat > "$work/bin/docker" <<FAKE
+#!/usr/bin/env bash
+echo "\$*" >> "$docker_log"
+[[ "\$*" != *migrate* || ! -e "$work/migration-fails" ]]
+FAKE
+    cat > "$work/bin/curl" <<FAKE
+#!/usr/bin/env bash
+echo "\$*" > "$work/curl.log"
+cat "$ci_reply"
+FAKE
+    chmod +x "$work/bin/docker" "$work/bin/curl"
     export PATH="$work/bin:$PATH"
 }
 
@@ -88,6 +98,35 @@ expect_refused() {
     fi
 }
 
+expect_waiting() {
+    local name="$1" before
+    before="$(server_head)"
+    if run_deploy && [[ ! -s "$docker_log" ]] &&
+        [[ "$(server_head)" == "$before" ]] &&
+        grep -q 'Waiting to deploy' "$work/output"; then
+        report PASS "$name"
+    else
+        report FAIL "$name"
+    fi
+}
+
+expect_failed_migration_to_stop_deploy() {
+    local name="$1"
+    if ! run_deploy && grep -q migrate "$docker_log" && ! grep -q '^compose up' "$docker_log"; then
+        report PASS "$name"
+    else
+        report FAIL "$name"
+    fi
+}
+
+tests_pass() {
+    echo '{ "total_count": 1, "workflow_runs": [] }' > "$ci_reply"
+}
+
+tests_do_not_pass() {
+    echo '{ "total_count": 0, "workflow_runs": [] }' > "$ci_reply"
+}
+
 expect_nothing_to_do() {
     local name="$1"
     if run_deploy && [[ ! -s "$docker_log" ]]; then
@@ -97,8 +136,9 @@ expect_nothing_to_do() {
     fi
 }
 
-create_fake_docker
+create_fake_commands
 create_repos
+tests_pass
 
 expect_deployed "first deploy of a trusted commit"
 expect_nothing_to_do "same commit is not deployed twice"
@@ -117,6 +157,23 @@ mv "$signers" "$signers.bak"
 expect_refused "allowed_signers file is missing"
 mv "$signers.bak" "$signers"
 expect_deployed "deploys again once allowed_signers is back"
+
+push_commit trusted
+tests_do_not_pass
+expect_waiting "tests have not passed yet"
+rm "$ci_reply"
+expect_waiting "GitHub cannot be reached"
+echo '<html>error</html>' > "$ci_reply"
+expect_waiting "GitHub gives an unexpected answer"
+tests_pass
+expect_deployed "deploys once the tests pass"
+grep -q "head_sha=$(server_head)&" "$work/curl.log" || { echo "FAIL: asked about the wrong commit"; exit 1; }
+
+push_commit trusted
+touch "$work/migration-fails"
+expect_failed_migration_to_stop_deploy "failed migration stops the deploy"
+rm "$work/migration-fails"
+expect_deployed "retries after a failed migration"
 
 if [[ "$failures" -gt 0 ]]; then
     echo "$failures failed"

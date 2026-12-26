@@ -8,8 +8,11 @@ from sqlalchemy.orm import Session
 
 from caelum import poller
 from caelum.models import AlertRecord, AlertZone, FeedStatus
-from caelum.nws import Alert, FeedError, parse_feed
+from caelum.nws import Alert, FeedError, ZoneRef, parse_feed
 from caelum.poller import SyncResult, sync_alerts
+
+AMITE = ZoneRef("county", "MSC005")
+WILKINSON = ZoneRef("county", "MSC157")
 
 
 @pytest.fixture
@@ -27,6 +30,10 @@ def stored_events(engine: Engine) -> dict[str, str]:
         return dict(session.execute(select(AlertRecord.id, AlertRecord.event)).all())
 
 
+def stored_zones(session: Session, alert_id: str) -> set[ZoneRef]:
+    return {ZoneRef(zone.kind, zone.code) for zone in session.get_one(AlertRecord, alert_id).zones}
+
+
 def last_synced_at(engine: Engine) -> datetime | None:
     with Session(engine) as session:
         return session.scalar(select(FeedStatus.last_synced_at))
@@ -40,7 +47,7 @@ def test_first_sync_saves_every_field(app_engine, alerts):
             record = session.get_one(AlertRecord, alert.id)
             for field in ("event", "headline", "instruction", "severity", "sent", "onset", "ends"):
                 assert getattr(record, field) == getattr(alert, field)
-            assert {zone.ugc for zone in record.zones} == set(alert.ugc)
+            assert stored_zones(session, alert.id) == set(alert.zones)
             assert (record.geometry is None) == (alert.geometry is None)
 
 
@@ -72,7 +79,7 @@ def test_repeating_a_sync_changes_nothing(app_engine, alerts):
 
 def test_changed_alert_is_updated_with_its_zones(app_engine, alerts):
     sync(app_engine, alerts)
-    changed = replace(alerts[0], severity="Minor", ugc=("MSC005", "MSC157"), geometry=None)
+    changed = replace(alerts[0], severity="Minor", zones=(AMITE, WILKINSON), geometry=None)
 
     sync(app_engine, [changed, *alerts[1:]])
 
@@ -80,12 +87,12 @@ def test_changed_alert_is_updated_with_its_zones(app_engine, alerts):
         record = session.get_one(AlertRecord, changed.id)
         assert record.severity == "Minor"
         assert record.geometry is None
-        assert {zone.ugc for zone in record.zones} == {"MSC005", "MSC157"}
+        assert stored_zones(session, changed.id) == {AMITE, WILKINSON}
 
     sync(app_engine, alerts)
 
     with Session(app_engine) as session:
-        assert {zone.ugc for zone in session.get_one(AlertRecord, changed.id).zones} == {"MSC005"}
+        assert stored_zones(session, changed.id) == {AMITE}
 
 
 def test_alert_that_left_the_feed_is_removed_with_its_zones(app_engine, alerts):
@@ -125,7 +132,7 @@ def test_rejected_alert_keeps_its_older_copy(app_engine, alerts):
 
 
 def test_duplicate_zones_and_alerts_are_saved_once(app_engine, alerts):
-    repeated = replace(alerts[0], ugc=("MSC005", "MSC005"))
+    repeated = replace(alerts[0], zones=(AMITE, AMITE))
 
     sync(app_engine, [repeated, repeated])
 

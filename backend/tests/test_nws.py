@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from caelum.nws import Alert, FeedError, is_conus, parse_alert, parse_feed
+from caelum.nws import Alert, FeedError, ZoneRef, is_conus, parse_alert, parse_feed
 
 TORNADO_WARNING = 0
 SPECIAL_WEATHER_STATEMENT = 1
@@ -14,6 +14,10 @@ ALASKA = 4
 PUERTO_RICO = 5
 MICRONESIA = 6
 TEST_MESSAGE = 7
+
+
+def forecast_zones(*codes: str) -> tuple[ZoneRef, ...]:
+    return tuple(ZoneRef("forecast", code) for code in codes)
 
 
 def test_parse_alert_reads_fields(sample_feed):
@@ -30,7 +34,7 @@ def test_parse_alert_reads_fields(sample_feed):
     assert alert.certainty == "Observed"
     assert alert.headline.startswith("Tornado Warning issued December 23")
     assert alert.instruction is None
-    assert alert.ugc == ("MSC005",)
+    assert alert.zones == (ZoneRef("county", "MSC005"),)
 
 
 def test_parse_alert_keeps_timezone(sample_feed):
@@ -60,13 +64,13 @@ def test_parse_alert_zone_only_has_no_geometry(sample_feed):
     alert = parse_alert(sample_feed["features"][WINTER_STORM_WATCH])
 
     assert alert.geometry is None
-    assert alert.ugc[:3] == ("CAZ108", "CAZ116", "CAZ117")
+    assert alert.zones[:3] == forecast_zones("CAZ108", "CAZ116", "CAZ117")
 
 
-def test_parse_alert_ugc_is_tuple(sample_feed):
+def test_parse_alert_zones_are_a_tuple(sample_feed):
     alert = parse_alert(sample_feed["features"][TORNADO_WATCH])
 
-    assert isinstance(alert.ugc, tuple)
+    assert isinstance(alert.zones, tuple)
 
 
 def test_alert_is_frozen(sample_feed):
@@ -76,22 +80,22 @@ def test_alert_is_frozen(sample_feed):
         alert.event = "Changed"
 
 
-@pytest.mark.parametrize("ugc", [("CAZ108",), ("MSC005",), ("DCZ001",)])
-def test_is_conus_true_for_conus_codes(sample_feed, ugc):
-    alert = replace(parse_alert(sample_feed["features"][TORNADO_WARNING]), ugc=ugc)
+@pytest.mark.parametrize("codes", [("CAZ108",), ("MSC005",), ("DCZ001",)])
+def test_is_conus_true_for_conus_codes(sample_feed, codes):
+    alert = replace(parse_alert(sample_feed["features"][TORNADO_WARNING]), zones=forecast_zones(*codes))
 
     assert is_conus(alert)
 
 
-@pytest.mark.parametrize("ugc", [("AKZ735",), ("HIZ001",), ("PRZ001",), ("FMZ023",), ("GUZ001", "MPZ001")])
-def test_is_conus_false_for_non_conus_codes(sample_feed, ugc):
-    alert = replace(parse_alert(sample_feed["features"][TORNADO_WARNING]), ugc=ugc)
+@pytest.mark.parametrize("codes", [("AKZ735",), ("HIZ001",), ("PRZ001",), ("FMZ023",), ("GUZ001", "MPZ001")])
+def test_is_conus_false_for_non_conus_codes(sample_feed, codes):
+    alert = replace(parse_alert(sample_feed["features"][TORNADO_WARNING]), zones=forecast_zones(*codes))
 
     assert not is_conus(alert)
 
 
 def test_is_conus_true_when_any_code_in_conus(sample_feed):
-    alert = replace(parse_alert(sample_feed["features"][TORNADO_WARNING]), ugc=("AKZ735", "CAZ108"))
+    alert = replace(parse_alert(sample_feed["features"][TORNADO_WARNING]), zones=forecast_zones("AKZ735", "CAZ108"))
 
     assert is_conus(alert)
 
@@ -132,8 +136,8 @@ def test_parse_feed_parses_full_feed(full_feed):
 @pytest.mark.parametrize("path, value", [
     (("properties",), None),
     (("properties", "sent"), "not a time"),
-    (("properties", "geocode"), None),
-    (("properties", "geocode", "UGC"), [None]),
+    (("properties", "affectedZones"), None),
+    (("properties", "affectedZones"), [None]),
 ])
 def test_parse_feed_skips_and_logs_a_malformed_alert(sample_feed, caplog, path, value):
     feed = deepcopy(sample_feed)
@@ -162,3 +166,9 @@ def test_parse_feed_skips_an_alert_that_is_not_an_object(sample_feed):
 def test_parse_feed_fails_when_every_alert_is_malformed():
     with pytest.raises(FeedError):
         parse_feed({"features": [{}, {}]})
+
+
+def test_parse_alert_tells_fire_zones_from_forecast_zones(full_feed):
+    zones = {zone for alert in parse_feed(full_feed) for zone in alert.zones}
+
+    assert {ZoneRef("fire", "TXZ229"), ZoneRef("forecast", "TXZ229")} <= zones
