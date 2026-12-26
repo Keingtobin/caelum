@@ -1,0 +1,13 @@
+# BEGIN CAELUM
+*filter
+:DOCKER-USER - [0:0]
+-A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+-A DOCKER-USER -i br-caelum-front ! -o br-caelum-front -j REJECT
+-A DOCKER-USER -i br-caelum-db ! -o br-caelum-db -j REJECT
+-A DOCKER-USER ! -o br-+ -d 10.0.0.0/8 -j REJECT
+-A DOCKER-USER ! -o br-+ -d 172.16.0.0/12 -j REJECT
+-A DOCKER-USER ! -o br-+ -d 192.168.0.0/16 -j REJECT
+-A DOCKER-USER ! -o br-+ -d 169.254.0.0/16 -j REJECT
+-A DOCKER-USER ! -o br-+ -d 100.64.0.0/10 -j REJECT
+COMMIT
+# END CAELUM

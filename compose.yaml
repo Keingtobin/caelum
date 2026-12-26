@@ -10,7 +10,7 @@ services:
     user: nginx
     mem_limit: 128m
     pids_limit: 100
-    networks: [edge]
+    networks: [frontend]
     tmpfs:
       - /run:uid=101,gid=101,mode=755
       - /tmp
@@ -31,7 +31,7 @@ services:
     user: postgres
     mem_limit: 1g
     pids_limit: 200
-    networks: [data]
+    networks: [database]
     tmpfs:
       - /tmp
       - /var/run/postgresql
@@ -58,7 +58,10 @@ services:
     image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
     mem_limit: 256m
     pids_limit: 200
-    networks: [edge]
+    networks:
+      frontend:
+      egress:
+        gw_priority: 1
     container_name: caelum-tunnel
     restart: unless-stopped
     profiles: [tunnel]
@@ -77,8 +80,15 @@ services:
       - ./backend:/app
 
 networks:
-  edge:
-  data:
+  frontend:
+    driver_opts:
+      com.docker.network.bridge.name: br-caelum-front
+  database:
+    driver_opts:
+      com.docker.network.bridge.name: br-caelum-db
+  egress:
+    driver_opts:
+      com.docker.network.bridge.name: br-caelum-out
 
 volumes:
   pgdata:

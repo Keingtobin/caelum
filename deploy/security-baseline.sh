@@ -85,8 +85,10 @@ check_docker() {
 }
 
 probe() {
-    local label="$1" host="$2" port="$3"
-    if docker exec caelum-web timeout 3 nc -z "$host" "$port" >/dev/null 2>&1; then
+    local container="$1" label="$2" host="$3" port="$4" image
+    image="$(docker inspect caelum-web --format '{{.Config.Image}}')"
+    if docker run --rm --network "container:$container" --entrypoint timeout "$image" \
+        3 nc -z "$host" "$port" >/dev/null 2>&1; then
         printf 'CONNECTED     %s (%s:%s)\n' "$label" "$host" "$port"
     else
         printf 'no connection %s (%s:%s)\n' "$label" "$host" "$port"
@@ -94,24 +96,27 @@ probe() {
 }
 
 check_container_reach() {
-    section "7. What the web container can connect to"
-    if ! docker exec caelum-web true 2>/dev/null; then
-        printf 'Skipped: caelum-web is not running\n'
+    local container="$1"
+    section "7. What $container can connect to"
+    if ! docker inspect "$container" >/dev/null 2>&1; then
+        printf 'Skipped: %s does not exist\n' "$container"
         return
     fi
 
-    local router server database
+    local router server web database
     router="$(ip route show default | awk '{print $3; exit}')"
     server="$(ip route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')"
+    web="$(docker inspect caelum-web --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
     database="$(docker inspect caelum-db --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
 
-    probe "itself (control, should connect)" 127.0.0.1 80
-    probe "database" "$database" 5432
-    probe "router DNS" "$router" 53
-    probe "router admin page" "$router" 80
-    probe "router admin page (HTTPS)" "$router" 443
-    probe "server SSH" "$server" 22
-    probe "internet" 1.1.1.1 443
+    probe "$container" "web (control, should connect)" "$web" 80
+    probe "$container" "database" "$database" 5432
+    probe "$container" "router DNS" "$router" 53
+    probe "$container" "router admin page" "$router" 80
+    probe "$container" "router admin page (HTTPS)" "$router" 443
+    probe "$container" "server SSH" "$server" 22
+    probe "$container" "internet" 1.1.1.1 443
+    probe "$container" "internet by name" one.one.one.one 443
 }
 
 main() {
@@ -121,7 +126,8 @@ main() {
     check_ssh
     check_files
     check_docker
-    check_container_reach
+    check_container_reach caelum-web
+    check_container_reach caelum-tunnel
 }
 
 main "$@"
