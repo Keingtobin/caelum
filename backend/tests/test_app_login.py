@@ -1,13 +1,7 @@
-import os
-from collections.abc import Iterator
-
 import pytest
-from alembic import command
-from alembic.config import Config
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
-from caelum.db import database_url
 from caelum.models import Base
 
 INSERT_ALERT = """
@@ -19,19 +13,6 @@ INSERT_ALERT = """
         'Minor', 'Expected', 'Likely', now(), now(), now()
     )
 """
-
-
-@pytest.fixture
-def app_engine(alembic_config: Config) -> Iterator[Engine]:
-    command.upgrade(alembic_config, "head")
-    engine = create_engine(
-        database_url().set(
-            username="caelum_app",
-            password=os.environ["APP_DB_PASSWORD"],
-        )
-    )
-    yield engine
-    engine.dispose()
 
 
 def test_app_can_read_and_write_alerts(app_engine: Engine):
