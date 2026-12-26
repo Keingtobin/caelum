@@ -1,9 +1,10 @@
+from copy import deepcopy
 from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from caelum.nws import Alert, is_conus, parse_alert, parse_feed
+from caelum.nws import Alert, FeedError, is_conus, parse_alert, parse_feed
 
 TORNADO_WARNING = 0
 SPECIAL_WEATHER_STATEMENT = 1
@@ -126,3 +127,38 @@ def test_parse_feed_parses_full_feed(full_feed):
     assert len(full_feed["features"]) == 449
     assert len(alerts) == 410
     assert all(isinstance(alert, Alert) for alert in alerts)
+
+
+@pytest.mark.parametrize("path, value", [
+    (("properties",), None),
+    (("properties", "sent"), "not a time"),
+    (("properties", "geocode"), None),
+    (("properties", "geocode", "UGC"), [None]),
+])
+def test_parse_feed_skips_and_logs_a_malformed_alert(sample_feed, caplog, path, value):
+    feed = deepcopy(sample_feed)
+    broken = feed["features"][TORNADO_WARNING]
+    target = broken
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+
+    alerts = parse_feed(feed)
+
+    assert [alert.event for alert in alerts] == [
+        "Special Weather Statement",
+        "Winter Storm Watch",
+        "Tornado Watch",
+    ]
+    assert broken["id"] in caplog.text
+
+
+def test_parse_feed_skips_an_alert_that_is_not_an_object(sample_feed):
+    feed = {"features": ["nonsense", *sample_feed["features"]]}
+
+    assert len(parse_feed(feed)) == 4
+
+
+def test_parse_feed_fails_when_every_alert_is_malformed():
+    with pytest.raises(FeedError):
+        parse_feed({"features": [{}, {}]})

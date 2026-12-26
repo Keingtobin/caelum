@@ -1,6 +1,9 @@
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 CONUS_STATES = frozenset({
     "AL", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA",
@@ -9,6 +12,13 @@ CONUS_STATES = frozenset({
     "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD",
     "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY",
 })
+
+
+MALFORMED_ALERT_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
+
+
+class FeedError(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -66,8 +76,19 @@ def is_conus(alert: Alert) -> bool:
 
 
 def parse_feed(feed: dict[str, Any]) -> list[Alert]:
-    alerts = [parse_alert(feature) for feature in feed["features"]]
-    return [
-        alert for alert in alerts
-        if alert.status == "Actual" and is_conus(alert)
-    ]
+    features = feed["features"]
+    kept = []
+    skipped = 0
+    for feature in features:
+        try:
+            alert = parse_alert(feature)
+            if alert.status == "Actual" and is_conus(alert):
+                kept.append(alert)
+        except MALFORMED_ALERT_ERRORS as error:
+            skipped += 1
+            alert_id = feature.get("id") if isinstance(feature, dict) else None
+            logger.warning("Skipped malformed alert %r: %r", alert_id, error)
+
+    if skipped == len(features):
+        raise FeedError("none of the alerts in the feed could be read")
+    return kept

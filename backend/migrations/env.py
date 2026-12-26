@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from caelum.db import database_url
 from caelum.models import Base
 
-fileConfig(context.config.config_file_name)
+fileConfig(context.config.config_file_name, disable_existing_loggers=False)
 
 SHARED_OPTIONS = {
     "target_metadata": Base.metadata,
