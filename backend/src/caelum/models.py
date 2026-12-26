@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from geoalchemy2 import Geometry, WKBElement
-from sqlalchemy import DateTime, ForeignKey, MetaData
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, MetaData
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 NAMING_CONVENTION = {
@@ -59,3 +59,11 @@ class AlertZone(Base):
     ugc: Mapped[str] = mapped_column(primary_key=True, index=True)
 
     alert: Mapped[AlertRecord] = relationship(back_populates="zones")
+
+
+class FeedStatus(Base):
+    __tablename__ = "feed_status"
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False, default=1)
+    last_synced_at: Mapped[datetime]

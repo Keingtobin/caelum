@@ -5,7 +5,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, text
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from caelum.db import database_url
 from caelum.models import Base
@@ -51,9 +51,21 @@ def test_app_can_read_every_model_table(app_engine: Engine, table: str):
         connection.execute(text(f"SELECT * FROM {table}"))
 
 
+def test_feed_status_only_ever_has_one_row(app_engine: Engine):
+    insert = "INSERT INTO feed_status VALUES (:id, now())"
+    with app_engine.begin() as connection:
+        connection.execute(text(insert), {"id": 1})
+        connection.execute(text("UPDATE feed_status SET last_synced_at = now()"))
+
+    for row_id in (1, 2):
+        with app_engine.connect() as connection, pytest.raises(IntegrityError):
+            connection.execute(text(insert), {"id": row_id})
+
+
 @pytest.mark.parametrize("statement", [
     "DROP TABLE alerts CASCADE",
     "TRUNCATE alerts CASCADE",
+    "DELETE FROM feed_status",
     "ALTER TABLE alerts ADD COLUMN extra text",
     "CREATE TABLE extra (id int)",
     "SELECT * FROM alembic_version",
