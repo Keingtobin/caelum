@@ -37,14 +37,20 @@ def alembic_config() -> Iterator[Config]:
     command.downgrade(config, "base")
 
 
-@pytest.fixture
-def app_engine(alembic_config: Config) -> Iterator[Engine]:
-    command.upgrade(alembic_config, "head")
+def engine_for_login(config: Config, username: str, password_variable: str) -> Iterator[Engine]:
+    command.upgrade(config, "head")
     engine = create_engine(
-        database_url().set(
-            username="caelum_app",
-            password=os.environ["APP_DB_PASSWORD"],
-        )
+        database_url().set(username=username, password=os.environ[password_variable])
     )
     yield engine
     engine.dispose()
+
+
+@pytest.fixture
+def app_engine(alembic_config: Config) -> Iterator[Engine]:
+    yield from engine_for_login(alembic_config, "caelum_app", "APP_DB_PASSWORD")
+
+
+@pytest.fixture
+def api_engine(alembic_config: Config) -> Iterator[Engine]:
+    yield from engine_for_login(alembic_config, "caelum_api", "API_DB_PASSWORD")

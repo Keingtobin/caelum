@@ -9,12 +9,12 @@ from threading import Event
 from typing import Any
 
 import httpx
-from sqlalchemy import Engine, delete, func, select
+from sqlalchemy import Engine, and_, delete, func, select
 from sqlalchemy.exc import DataError, IntegrityError, InternalError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from caelum.db import create_db_engine
-from caelum.models import AlertRecord, AlertZone, FeedStatus
+from caelum.models import AlertRecord, AlertZone, FeedStatus, Zone
 from caelum.nws import Alert, FeedError, parse_feed
 
 logger = logging.getLogger(__name__)
@@ -92,7 +92,9 @@ def save_alert(session: Session, alert: Alert) -> None:
     )
 
 
-def sync_alerts(session: Session, alerts: list[Alert]) -> SyncResult:
+def sync_alerts(
+    session: Session, alerts: list[Alert], skipped_ids: frozenset[str] = frozenset()
+) -> SyncResult:
     if not alerts:
         raise FeedError("no alerts to save, so nothing was changed")
 
@@ -114,16 +116,40 @@ def sync_alerts(session: Session, alerts: list[Alert]) -> SyncResult:
     if rejected == len(alerts):
         raise FeedError("the database rejected every alert")
 
-    removed_ids = stored_ids - {alert.id for alert in alerts}
+    removed_ids = stored_ids - {alert.id for alert in alerts} - skipped_ids
     session.execute(delete(AlertRecord).where(AlertRecord.id.in_(removed_ids)))
     session.merge(FeedStatus(id=1, last_synced_at=datetime.now(UTC)))
     return SyncResult(added, updated, len(removed_ids), rejected)
 
 
+def warn_about_undrawable_alerts(engine: Engine) -> None:
+    drawable_ids = select(AlertZone.alert_id).join(
+        Zone, and_(Zone.kind == AlertZone.kind, Zone.code == AlertZone.code)
+    )
+    missing_zones = (
+        select(AlertZone.kind, AlertZone.code)
+        .join(AlertRecord)
+        .where(AlertRecord.geometry.is_(None), AlertRecord.id.not_in(drawable_ids))
+        .distinct()
+        .order_by(AlertZone.kind, AlertZone.code)
+    )
+    try:
+        with Session(engine) as session:
+            zones = session.execute(missing_zones).all()
+    except OperationalError as error:
+        logger.warning("Could not check for missing boundaries: %s", error)
+        return
+    if zones:
+        names = ", ".join(f"{kind} {code}" for kind, code in zones)
+        logger.warning("Some alerts cannot be drawn, no boundary for zones: %r", names)
+
+
 def poll_once(client: httpx.Client, engine: Engine) -> SyncResult:
-    alerts = parse_feed(fetch_feed(client))
+    feed = parse_feed(fetch_feed(client))
     with Session(engine) as session, session.begin():
-        return sync_alerts(session, alerts)
+        result = sync_alerts(session, feed.alerts, feed.skipped_ids)
+    warn_about_undrawable_alerts(engine)
+    return result
 
 
 def poll_until_stopped(client: httpx.Client, engine: Engine, stop: Event) -> None:

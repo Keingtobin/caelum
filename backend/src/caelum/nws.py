@@ -1,6 +1,7 @@
+import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 logger = logging.getLogger(__name__)
@@ -14,7 +15,7 @@ CONUS_STATES = frozenset({
 })
 
 
-MALFORMED_ALERT_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
+MALFORMED_ALERT_ERRORS = (AttributeError, KeyError, OverflowError, TypeError, ValueError)
 
 
 class FeedError(Exception):
@@ -49,8 +50,35 @@ class Alert:
     geometry: dict[str, Any] | None
 
 
+@dataclass(frozen=True)
+class ParsedFeed:
+    alerts: list[Alert]
+    skipped_ids: frozenset[str]
+
+
+def parse_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"expected text, got {type(value).__name__}")
+    value.encode()
+    return value
+
+
+def parse_time(value: str) -> datetime:
+    time = datetime.fromisoformat(value)
+    # Times that leave years 1 to 9999 in UTC can be saved but not read back.
+    time.astimezone(UTC)
+    return time
+
+
+def parse_geometry(value: Any) -> dict[str, Any] | None:
+    json.dumps(value, allow_nan=False)
+    return value
+
+
 def parse_zone_url(url: str) -> ZoneRef:
-    _, kind, code = url.rsplit("/", 2)
+    _, kind, code = parse_text(url).rsplit("/", 2)
     return ZoneRef(kind, code)
 
 
@@ -59,25 +87,25 @@ def parse_alert(feature: dict[str, Any]) -> Alert:
     onset = properties.get("onset")
     ends = properties.get("ends")
     return Alert(
-        id=properties["id"],
-        status=properties["status"],
-        message_type=properties["messageType"],
-        event=properties["event"],
-        headline=properties.get("headline"),
-        description=properties.get("description"),
-        instruction=properties.get("instruction"),
-        area_desc=properties["areaDesc"],
-        sender_name=properties["senderName"],
-        severity=properties["severity"],
-        urgency=properties["urgency"],
-        certainty=properties["certainty"],
-        sent=datetime.fromisoformat(properties["sent"]),
-        effective=datetime.fromisoformat(properties["effective"]),
-        onset=datetime.fromisoformat(onset) if onset else None,
-        expires=datetime.fromisoformat(properties["expires"]),
-        ends=datetime.fromisoformat(ends) if ends else None,
+        id=parse_text(properties["id"]),
+        status=parse_text(properties["status"]),
+        message_type=parse_text(properties["messageType"]),
+        event=parse_text(properties["event"]),
+        headline=parse_text(properties.get("headline")),
+        description=parse_text(properties.get("description")),
+        instruction=parse_text(properties.get("instruction")),
+        area_desc=parse_text(properties["areaDesc"]),
+        sender_name=parse_text(properties["senderName"]),
+        severity=parse_text(properties["severity"]),
+        urgency=parse_text(properties["urgency"]),
+        certainty=parse_text(properties["certainty"]),
+        sent=parse_time(properties["sent"]),
+        effective=parse_time(properties["effective"]),
+        onset=parse_time(onset) if onset else None,
+        expires=parse_time(properties["expires"]),
+        ends=parse_time(ends) if ends else None,
         zones=tuple(parse_zone_url(url) for url in properties["affectedZones"]),
-        geometry=feature.get("geometry"),
+        geometry=parse_geometry(feature.get("geometry")),
     )
 
 
@@ -85,10 +113,18 @@ def is_conus(alert: Alert) -> bool:
     return any(zone.code[:2] in CONUS_STATES for zone in alert.zones)
 
 
-def parse_feed(feed: dict[str, Any]) -> list[Alert]:
+def read_alert_id(feature: Any) -> str | None:
+    try:
+        return parse_text(feature["properties"]["id"])
+    except MALFORMED_ALERT_ERRORS:
+        return None
+
+
+def parse_feed(feed: dict[str, Any]) -> ParsedFeed:
     features = feed["features"]
     kept = []
     skipped = 0
+    skipped_ids = set()
     for feature in features:
         try:
             alert = parse_alert(feature)
@@ -96,9 +132,10 @@ def parse_feed(feed: dict[str, Any]) -> list[Alert]:
                 kept.append(alert)
         except MALFORMED_ALERT_ERRORS as error:
             skipped += 1
+            skipped_ids.add(read_alert_id(feature))
             alert_id = feature.get("id") if isinstance(feature, dict) else None
             logger.warning("Skipped malformed alert %r: %r", alert_id, error)
 
     if skipped == len(features):
         raise FeedError("none of the alerts in the feed could be read")
-    return kept
+    return ParsedFeed(kept, frozenset(skipped_ids - {None}))

@@ -101,7 +101,7 @@ def test_is_conus_true_when_any_code_in_conus(sample_feed):
 
 
 def test_parse_feed_keeps_conus_actual_alerts(sample_feed):
-    alerts = parse_feed(sample_feed)
+    alerts = parse_feed(sample_feed).alerts
 
     assert [alert.event for alert in alerts] == [
         "Tornado Warning",
@@ -112,21 +112,21 @@ def test_parse_feed_keeps_conus_actual_alerts(sample_feed):
 
 
 def test_parse_feed_drops_non_conus_alerts(sample_feed):
-    kept_ids = {alert.id for alert in parse_feed(sample_feed)}
+    kept_ids = {alert.id for alert in parse_feed(sample_feed).alerts}
 
     for index in (ALASKA, PUERTO_RICO, MICRONESIA):
         assert sample_feed["features"][index]["properties"]["id"] not in kept_ids
 
 
 def test_parse_feed_drops_non_actual_alerts(sample_feed):
-    alerts = parse_feed(sample_feed)
+    alerts = parse_feed(sample_feed).alerts
 
     assert sample_feed["features"][TEST_MESSAGE]["properties"]["id"] not in {alert.id for alert in alerts}
     assert all(alert.status == "Actual" for alert in alerts)
 
 
 def test_parse_feed_parses_full_feed(full_feed):
-    alerts = parse_feed(full_feed)
+    alerts = parse_feed(full_feed).alerts
 
     assert len(full_feed["features"]) == 449
     assert len(alerts) == 410
@@ -138,6 +138,14 @@ def test_parse_feed_parses_full_feed(full_feed):
     (("properties", "sent"), "not a time"),
     (("properties", "affectedZones"), None),
     (("properties", "affectedZones"), [None]),
+    (("properties", "affectedZones"), ["https://api.weather.gov/zones/forecast/LAZ\ud800"]),
+    (("properties", "id"), ["a list"]),
+    (("properties", "headline"), "half a character: \ud800"),
+    (("properties", "severity"), {"unexpected": "object"}),
+    (("properties", "sent"), "9999-12-31T23:59:59-05:00"),
+    (("properties", "ends"), "0001-01-01T00:00:00+05:00"),
+    (("geometry",), {"type": "Point", "coordinates": [float("inf"), 40]}),
+    (("geometry",), {"type": "Point", "coordinates": [float("nan"), 40]}),
 ])
 def test_parse_feed_skips_and_logs_a_malformed_alert(sample_feed, caplog, path, value):
     feed = deepcopy(sample_feed)
@@ -147,7 +155,7 @@ def test_parse_feed_skips_and_logs_a_malformed_alert(sample_feed, caplog, path, 
         target = target[key]
     target[path[-1]] = value
 
-    alerts = parse_feed(feed)
+    alerts = parse_feed(feed).alerts
 
     assert [alert.event for alert in alerts] == [
         "Special Weather Statement",
@@ -157,10 +165,37 @@ def test_parse_feed_skips_and_logs_a_malformed_alert(sample_feed, caplog, path, 
     assert broken["id"] in caplog.text
 
 
+def test_parse_feed_reports_the_ids_of_skipped_alerts(sample_feed):
+    feed = deepcopy(sample_feed)
+    broken = feed["features"][TORNADO_WARNING]["properties"]
+    broken["sent"] = "not a time"
+
+    assert parse_feed(feed).skipped_ids == {broken["id"]}
+
+
+@pytest.mark.parametrize("feature", [
+    "nonsense",
+    {},
+    {"properties": None},
+    {"properties": {}},
+    {"properties": {"id": None}},
+    {"properties": {"id": ["a list"]}},
+    {"properties": {"id": "half a character: \ud800"}},
+])
+def test_parse_feed_reports_no_id_that_cannot_be_read(sample_feed, feature):
+    feed = {"features": [feature, *sample_feed["features"]]}
+
+    assert parse_feed(feed).skipped_ids == frozenset()
+
+
+def test_parse_feed_does_not_count_filtered_alerts_as_skipped(sample_feed):
+    assert parse_feed(sample_feed).skipped_ids == frozenset()
+
+
 def test_parse_feed_skips_an_alert_that_is_not_an_object(sample_feed):
     feed = {"features": ["nonsense", *sample_feed["features"]]}
 
-    assert len(parse_feed(feed)) == 4
+    assert len(parse_feed(feed).alerts) == 4
 
 
 def test_parse_feed_fails_when_every_alert_is_malformed():
@@ -169,6 +204,6 @@ def test_parse_feed_fails_when_every_alert_is_malformed():
 
 
 def test_parse_alert_tells_fire_zones_from_forecast_zones(full_feed):
-    zones = {zone for alert in parse_feed(full_feed) for zone in alert.zones}
+    zones = {zone for alert in parse_feed(full_feed).alerts for zone in alert.zones}
 
     assert {ZoneRef("fire", "TXZ229"), ZoneRef("forecast", "TXZ229")} <= zones

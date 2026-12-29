@@ -15,7 +15,7 @@ vi.mock("./AlertMap", () => ({
 function alert(id: string, severity: string, description = "Details") {
   return {
     type: "Feature" as const,
-    geometry: null,
+    geometry: { type: "Point" as const, coordinates: [-90, 31] } as { type: "Point"; coordinates: number[] } | null,
     properties: {
       id, severity, description,
       event: `${severity} event`, headline: null, instruction: null, area_desc: "Somewhere",
@@ -23,6 +23,10 @@ function alert(id: string, severity: string, description = "Details") {
       sent: "2026-12-26T10:00:00Z", onset: null, expires: "2026-12-27T10:00:00Z", ends: null,
     },
   };
+}
+
+function shapeless(id: string, severity: string) {
+  return { ...alert(id, severity), geometry: null };
 }
 
 function serve(lastSyncedAt: string | null, ...features: ReturnType<typeof alert>[]) {
@@ -86,6 +90,38 @@ describe("App", () => {
 
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByText("2 alerts here")).not.toBeInTheDocument();
+  });
+
+  it("says nothing about the map when every alert has a shape", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"));
+    render(<App />);
+    await screen.findByText("map with 1 alerts");
+
+    expect(screen.queryByText(/shown on the map/)).not.toBeInTheDocument();
+  });
+
+  it("lists the alerts that have no shape", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"), shapeless("b", "Minor"), shapeless("c", "Extreme"));
+    render(<App />);
+    expect(await screen.findByText(/2 alerts can’t be shown on the map/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Read them" }));
+
+    expect(screen.getByRole("heading", { name: "2 alerts not on the map" })).toHaveFocus();
+    expect(screen.getAllByText(/ event$/).map((node) => node.textContent)).toEqual(["Extreme event", "Minor event"]);
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("heading", { name: /not on the map/ })).not.toBeInTheDocument();
+  });
+
+  it("counts alerts with no shape even when their severity is unticked, like the status bar", async () => {
+    serve(new Date().toISOString(), shapeless("a", "Minor"));
+    render(<App />);
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Minor/ }));
+
+    expect(screen.getByText(/1 alert can’t be shown on the map/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Read it" }));
+    expect(screen.getByRole("heading", { name: "1 alert not on the map" })).toBeInTheDocument();
   });
 
   it("shows alert text as text, never as HTML", async () => {

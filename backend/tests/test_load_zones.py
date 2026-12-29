@@ -107,3 +107,22 @@ def test_download_rejects_a_changed_file():
 
     with pytest.raises(ValueError, match="checksum"):
         download(client, ZoneFile("fire", "fire.zip", "0" * 64))
+
+
+def test_download_rejects_an_oversized_file(monkeypatch):
+    monkeypatch.setattr(loader, "MAX_ZONE_FILE_BYTES", 4)
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, content=b"far too large")
+    ))
+
+    with pytest.raises(ValueError, match="larger"):
+        download(client, ZoneFile("fire", "fire.zip", "0" * 64))
+
+
+def test_download_accepts_a_file_with_the_right_checksum():
+    content = b"zones"
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, content=content)
+    ))
+
+    assert download(client, ZoneFile("fire", "fire.zip", hashlib.sha256(content).hexdigest())) == content

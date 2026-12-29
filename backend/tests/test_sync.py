@@ -17,12 +17,12 @@ WILKINSON = ZoneRef("county", "MSC157")
 
 @pytest.fixture
 def alerts(sample_feed) -> list[Alert]:
-    return parse_feed(sample_feed)
+    return parse_feed(sample_feed).alerts
 
 
-def sync(engine: Engine, alerts: list[Alert]) -> SyncResult:
+def sync(engine: Engine, alerts: list[Alert], skipped_ids: frozenset[str] = frozenset()) -> SyncResult:
     with Session(engine) as session, session.begin():
-        return sync_alerts(session, alerts)
+        return sync_alerts(session, alerts, skipped_ids)
 
 
 def stored_events(engine: Engine) -> dict[str, str]:
@@ -106,6 +106,20 @@ def test_alert_that_left_the_feed_is_removed_with_its_zones(app_engine, alerts):
         assert session.scalar(zones) == 0
 
 
+def test_skipped_alert_keeps_its_older_copy_until_it_leaves_the_feed(app_engine, alerts):
+    sync(app_engine, alerts)
+
+    result = sync(app_engine, alerts[1:], frozenset({alerts[0].id, "never stored"}))
+
+    assert result == SyncResult(added=0, updated=3, removed=0, rejected=0)
+    assert stored_events(app_engine)[alerts[0].id] == "Tornado Warning"
+    with Session(app_engine) as session:
+        assert stored_zones(session, alerts[0].id) == set(alerts[0].zones)
+
+    assert sync(app_engine, alerts[1:]) == SyncResult(added=0, updated=3, removed=1, rejected=0)
+    assert alerts[0].id not in stored_events(app_engine)
+
+
 @pytest.mark.parametrize("bad_values", [
     {"severity": None},
     {"severity": {"unexpected": "object"}},
@@ -183,7 +197,7 @@ def test_sync_records_the_time(app_engine, alerts):
 
 
 def test_full_feed_can_be_synced(app_engine, full_feed):
-    alerts = parse_feed(full_feed)
+    alerts = parse_feed(full_feed).alerts
 
     assert sync(app_engine, alerts) == SyncResult(added=410, updated=0, removed=0, rejected=0)
     assert sync(app_engine, alerts) == SyncResult(added=0, updated=410, removed=0, rejected=0)

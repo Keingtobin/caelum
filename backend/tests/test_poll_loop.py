@@ -1,16 +1,19 @@
+import logging
 import os
 import signal
 import subprocess
 import sys
 import time
+from copy import deepcopy
 from threading import Event, Thread
 
 import httpx
 import pytest
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import Session
 
 from caelum import poller
+from caelum.db import database_url
 from caelum.models import AlertRecord
 from caelum.poller import SyncResult, poll_once, poll_until_stopped
 
@@ -46,6 +49,75 @@ def test_poll_once_saves_the_feed(app_engine, sample_feed):
     client = client_answering(httpx.Response(200, json=sample_feed))
 
     assert poll_once(client, app_engine) == SyncResult(added=4, updated=0, removed=0, rejected=0)
+    assert alert_count(app_engine) == 4
+
+
+def add_zone(kind: str, code: str) -> None:
+    admin = create_engine(database_url())
+    with admin.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO zones VALUES "
+                "(:kind, :code, 'Test', ST_GeomFromText(:shape, 4326), ST_GeomFromText(:shape, 4326))"
+            ),
+            {"kind": kind, "code": code, "shape": "MULTIPOLYGON(((0 0,0 1,1 1,1 0,0 0)))"},
+        )
+    admin.dispose()
+
+
+def boundary_warnings(caplog) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING and "no boundary" in record.getMessage()
+    ]
+
+
+def zone_only_alerts(sample_feed) -> dict:
+    return {
+        "features": [
+            feature for feature in sample_feed["features"] if feature["geometry"] is None
+        ]
+    }
+
+
+def test_poll_once_warns_once_about_alerts_that_cannot_be_drawn(app_engine, sample_feed, caplog):
+    feed = zone_only_alerts(sample_feed)
+    alerts = poller.parse_feed(feed).alerts
+    drawable, undrawable = alerts[0], alerts[1:]
+    add_zone(*drawable.zones[0])
+    missing = {zone for alert in undrawable for zone in alert.zones}
+    only_drawable = set(drawable.zones) - missing
+    assert missing and only_drawable
+
+    poll_once(client_answering(httpx.Response(200, json=feed)), app_engine)
+
+    [warning] = boundary_warnings(caplog)
+    assert all(warning.count(f"{kind} {code}") == 1 for kind, code in missing)
+    assert not any(f"{kind} {code}" in warning for kind, code in only_drawable)
+    assert alert_count(app_engine) == len(alerts)
+
+
+def test_poll_once_is_quiet_when_every_alert_can_be_drawn(app_engine, sample_feed, caplog):
+    feed = zone_only_alerts(sample_feed)
+    for zone in {alert.zones[0] for alert in poller.parse_feed(feed).alerts}:
+        add_zone(*zone)
+
+    poll_once(client_answering(httpx.Response(200, json=feed)), app_engine)
+
+    assert boundary_warnings(caplog) == []
+
+
+def test_poll_once_keeps_the_older_copy_of_a_skipped_alert(app_engine, sample_feed):
+    broken = deepcopy(sample_feed)
+    broken["features"][0]["properties"]["sent"] = "not a time"
+    client = client_answering(
+        httpx.Response(200, json=sample_feed), httpx.Response(200, json=broken)
+    )
+
+    poll_once(client, app_engine)
+
+    assert poll_once(client, app_engine) == SyncResult(added=0, updated=3, removed=0, rejected=0)
     assert alert_count(app_engine) == 4
 
 

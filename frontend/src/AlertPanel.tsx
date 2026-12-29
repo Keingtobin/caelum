@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { type AlertProperties, SEVERITY_COLORS, bySeverity, formatTime, toSeverity, unwrapLines } from "./alerts";
 
 interface AlertPanelProps {
+  title: string;
   alerts: AlertProperties[];
   onClose: () => void;
 }
@@ -28,7 +29,7 @@ function AlertDetails({ alert, open }: { alert: AlertProperties; open: boolean }
   );
 }
 
-export function AlertPanel({ alerts, onClose }: AlertPanelProps) {
+export function AlertPanel({ title, alerts, onClose }: AlertPanelProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const sorted = alerts.toSorted(bySeverity);
   const key = sorted.map((alert) => alert.id).join();
@@ -45,7 +46,7 @@ export function AlertPanel({ alerts, onClose }: AlertPanelProps) {
     <aside className="panel" aria-labelledby="panel-heading">
       <header>
         <h2 id="panel-heading" ref={heading} tabIndex={-1}>
-          {alerts.length === 1 ? "1 alert here" : `${alerts.length} alerts here`}
+          {title}
         </h2>
         <button type="button" onClick={onClose} aria-label="Close alert details">×</button>
       </header>

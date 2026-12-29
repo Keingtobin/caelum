@@ -17,9 +17,9 @@ SQUARES = {
 
 
 @pytest.fixture
-def client(app_engine) -> TestClient:
+def client(api_engine) -> TestClient:
     def session_for_tests():
-        with Session(app_engine) as session:
+        with Session(api_engine) as session:
             yield session
 
     app.dependency_overrides[get_session] = session_for_tests
@@ -40,7 +40,7 @@ def saved_alerts(app_engine, sample_feed):
                 {"kind": kind, "code": code, "shape": shape},
             )
     admin.dispose()
-    alerts = parse_feed(sample_feed)
+    alerts = parse_feed(sample_feed).alerts
     with Session(app_engine) as session, session.begin():
         sync_alerts(session, alerts)
     return alerts

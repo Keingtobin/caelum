@@ -48,6 +48,10 @@ export function countBySeverity(alerts: AlertCollection): Record<Severity, numbe
   return counts;
 }
 
+export function countAlerts(count: number): string {
+  return count === 1 ? "1 alert" : `${count} alerts`;
+}
+
 export function minutesSince(time: string, now: Date): number {
   return Math.max(0, Math.floor((now.getTime() - new Date(time).getTime()) / 60_000));
 }

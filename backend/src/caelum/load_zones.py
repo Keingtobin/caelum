@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 DOWNLOAD_URL = "https://www.weather.gov/source/gis/Shapefiles"
 SIMPLIFY_TOLERANCE_DEGREES = 0.01
+MAX_ZONE_FILE_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -43,12 +44,17 @@ class ZonePiece:
 
 
 def download(client: httpx.Client, zone_file: ZoneFile) -> bytes:
-    response = client.get(f"{DOWNLOAD_URL}/{zone_file.path}")
-    response.raise_for_status()
-    checksum = hashlib.sha256(response.content).hexdigest()
+    body = bytearray()
+    with client.stream("GET", f"{DOWNLOAD_URL}/{zone_file.path}") as response:
+        response.raise_for_status()
+        for chunk in response.iter_bytes():
+            body += chunk
+            if len(body) > MAX_ZONE_FILE_BYTES:
+                raise ValueError(f"{zone_file.path} is larger than {MAX_ZONE_FILE_BYTES} bytes")
+    checksum = hashlib.sha256(body).hexdigest()
     if checksum != zone_file.sha256:
         raise ValueError(f"{zone_file.path} has unexpected checksum {checksum}")
-    return response.content
+    return bytes(body)
 
 
 def zone_code_and_name(kind: str, record: dict[str, Any]) -> tuple[str, str]:

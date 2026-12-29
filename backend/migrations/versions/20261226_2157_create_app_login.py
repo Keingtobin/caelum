@@ -27,13 +27,20 @@ def upgrade() -> None:
         sa.text("SELECT set_config('caelum.app_password', :password, true)")
         .bindparams(password=password)
     )
+    # Roles outlive the database, so this one may already exist. A Postgres
+    # error here would repeat the statement, password included, so only its
+    # SQLSTATE is passed on.
     op.execute("""
         DO $$
         BEGIN
             EXECUTE format(
-                'CREATE ROLE caelum_app LOGIN PASSWORD %L',
+                '%s ROLE caelum_app LOGIN PASSWORD %L',
+                CASE WHEN EXISTS (SELECT FROM pg_roles WHERE rolname = 'caelum_app')
+                    THEN 'ALTER' ELSE 'CREATE' END,
                 current_setting('caelum.app_password')
             );
+        EXCEPTION WHEN query_canceled OR OTHERS THEN
+            RAISE EXCEPTION 'Could not set up the caelum_app login (SQLSTATE %)', SQLSTATE;
         END
         $$
     """)

@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, Table, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from caelum.models import Base
@@ -59,4 +59,35 @@ def test_feed_status_only_ever_has_one_row(app_engine: Engine):
 def test_app_cannot_do_anything_else(app_engine: Engine, statement: str):
     with app_engine.connect() as connection:
         with pytest.raises(ProgrammingError, match="permission denied|must be owner"):
+            connection.execute(text(statement))
+
+
+@pytest.mark.parametrize("table", Base.metadata.tables)
+def test_api_can_read_every_model_table(api_engine: Engine, table: str):
+    with api_engine.connect() as connection:
+        connection.execute(text(f"SELECT * FROM {table}"))
+
+
+@pytest.mark.parametrize("table", Base.metadata.tables.values(), ids=str)
+@pytest.mark.parametrize("statement", [
+    "INSERT INTO {table} DEFAULT VALUES",
+    "UPDATE {table} SET {column} = {column}",
+    "DELETE FROM {table}",
+    "TRUNCATE {table} CASCADE",
+])
+def test_api_cannot_change_any_model_table(api_engine: Engine, statement: str, table: Table):
+    column = table.columns.keys()[0]
+    with api_engine.connect() as connection:
+        with pytest.raises(ProgrammingError, match="permission denied"):
+            connection.execute(text(statement.format(table=table.name, column=column)))
+
+
+@pytest.mark.parametrize("statement", [
+    "CREATE TABLE extra (id int)",
+    "SELECT * FROM alembic_version",
+    "CREATE ROLE extra",
+])
+def test_api_cannot_do_anything_else(api_engine: Engine, statement: str):
+    with api_engine.connect() as connection:
+        with pytest.raises(ProgrammingError, match="permission denied"):
             connection.execute(text(statement))
