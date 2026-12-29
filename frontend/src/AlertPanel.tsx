@@ -1,60 +1,90 @@
 import { useEffect, useRef } from "react";
-import { type AlertProperties, SEVERITY_COLORS, bySeverity, formatTime, toSeverity, unwrapLines } from "./alerts";
+import {
+  type AlertProperties,
+  SEVERITY_COLORS,
+  type Selection,
+  bySeverity,
+  countAlerts,
+  formatTime,
+  toSeverity,
+  unwrapLines,
+} from "./alerts";
+import type { ColorScheme } from "./colorScheme";
 
 interface AlertPanelProps {
-  title: string;
+  selection: Selection;
   alerts: AlertProperties[];
-  onClose: () => void;
+  hiddenCount: number;
+  scheme: ColorScheme;
+  onClear: () => void;
 }
 
-function AlertDetails({ alert, open }: { alert: AlertProperties; open: boolean }) {
+function AlertDetails({ alert, open, scheme }: { alert: AlertProperties; open: boolean; scheme: ColorScheme }) {
   const severity = toSeverity(alert.severity);
   return (
-    <details open={open} style={{ borderLeftColor: SEVERITY_COLORS[severity] }}>
+    <details open={open}>
       <summary>
+        <span className="swatch" style={{ background: SEVERITY_COLORS[scheme][severity] }} />
         <strong>{alert.event}</strong>
-        <span>{severity} · until {formatTime(alert.ends ?? alert.expires)}</span>
+        <span className="muted">{severity}, until {formatTime(alert.ends ?? alert.expires)}</span>
       </summary>
-      {alert.headline && <p className="headline">{alert.headline}</p>}
-      <p className="area">{alert.area_desc}</p>
-      {alert.description && <p className="nws-text">{unwrapLines(alert.description)}</p>}
-      {alert.instruction && (
-        <>
-          <h3>What to do</h3>
-          <p className="nws-text">{unwrapLines(alert.instruction)}</p>
-        </>
-      )}
-      <p className="source">Issued {formatTime(alert.sent)} by {alert.sender_name}</p>
+      <div className="details-body">
+        {alert.headline && <p className="headline">{alert.headline}</p>}
+        <p className="muted">{alert.area_desc}</p>
+        {alert.description && <p className="nws-text">{unwrapLines(alert.description)}</p>}
+        {alert.instruction && (
+          <>
+            <h3>What to do</h3>
+            <p className="nws-text">{unwrapLines(alert.instruction)}</p>
+          </>
+        )}
+        <p className="muted">Issued {formatTime(alert.sent)} by {alert.sender_name}</p>
+      </div>
     </details>
   );
 }
 
-export function AlertPanel({ title, alerts, onClose }: AlertPanelProps) {
+export function AlertPanel({ selection, alerts, hiddenCount, scheme, onClear }: AlertPanelProps) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const sorted = alerts.toSorted(bySeverity);
-  const key = sorted.map((alert) => alert.id).join();
-
-  useEffect(() => heading.current?.focus(), [key]);
+  const count = alerts.length + hiddenCount;
 
   useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => event.key === "Escape" && onClose();
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
+    if (selection.ids.length > 0) heading.current?.focus();
+  }, [selection]);
+
+  useEffect(() => {
+    const clearOnEscape = (event: KeyboardEvent) => event.key === "Escape" && onClear();
+    window.addEventListener("keydown", clearOnEscape);
+    return () => window.removeEventListener("keydown", clearOnEscape);
+  }, [onClear]);
+
+  if (count === 0) {
+    return (
+      <section className="alerts" aria-labelledby="alerts-heading">
+        <header className="bar">
+          <h2 id="alerts-heading">Alerts</h2>
+        </header>
+        <p className="note">Click the map to see the alerts at that spot.</p>
+      </section>
+    );
+  }
 
   return (
-    <aside className="panel" aria-labelledby="panel-heading">
-      <header>
-        <h2 id="panel-heading" ref={heading} tabIndex={-1}>
-          {title}
+    <section className="alerts" aria-labelledby="alerts-heading">
+      <header className="bar">
+        <h2 id="alerts-heading" ref={heading} tabIndex={-1}>
+          {countAlerts(count)} {selection.offMap ? "not on the map" : "here"}
         </h2>
-        <button type="button" onClick={onClose} aria-label="Close alert details">×</button>
+        <button type="button" className="link" onClick={onClear}>Clear</button>
       </header>
-      <div className="panel-body">
-        {sorted.map((alert) => (
-          <AlertDetails key={alert.id} alert={alert} open={alerts.length === 1} />
+      <div className="alert-list">
+        {alerts.toSorted(bySeverity).map((alert) => (
+          <AlertDetails key={alert.id} alert={alert} open={count === 1} scheme={scheme} />
         ))}
+        {hiddenCount > 0 && (
+          <p className="note">{countAlerts(hiddenCount)} hidden by the severity filter.</p>
+        )}
       </div>
-    </aside>
+    </section>
   );
 }

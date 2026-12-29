@@ -44,7 +44,9 @@ describe("App", () => {
   it("shows how many alerts are active", async () => {
     serve(new Date().toISOString(), alert("a", "Severe"), alert("b", "Minor"));
     render(<App />);
-    expect(await screen.findByText(/2 active alerts · updated just now/)).toBeInTheDocument();
+    expect(await screen.findByText("updated just now")).toBeInTheDocument();
+    expect(screen.getByText("active alerts")).toHaveTextContent("2 active alerts");
+    expect(screen.getByRole("button", { name: /Severe/ })).toHaveTextContent("1");
   });
 
   it("warns when the data is old", async () => {
@@ -72,15 +74,21 @@ describe("App", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("may be out of date");
   });
 
-  it("hides a severity when it is unticked", async () => {
+  it("hides a severity when it is switched off", async () => {
     serve(new Date().toISOString(), alert("a", "Severe"), alert("b", "Minor"));
     render(<App />);
     await screen.findByText("map with 2 alerts");
-    await userEvent.click(screen.getByRole("checkbox", { name: /Minor/ }));
+    const minor = screen.getByRole("button", { name: /Minor/ });
+    expect(minor).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(minor);
+
+    expect(minor).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByText("map with 1 alerts")).toBeInTheDocument();
+    expect(screen.getByText("of 2 alerts shown")).toHaveTextContent("1 of 2 alerts shown");
   });
 
-  it("lists selected alerts, most severe first, and closes with Escape", async () => {
+  it("lists selected alerts, most severe first, and clears them with Escape", async () => {
     serve(new Date().toISOString(), alert("a", "Minor"), alert("b", "Extreme"));
     render(<App />);
     await userEvent.click(await screen.findByText("map with 2 alerts"));
@@ -90,6 +98,29 @@ describe("App", () => {
 
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByText("2 alerts here")).not.toBeInTheDocument();
+  });
+
+  it("says how many selected alerts the filter hides, without moving focus", async () => {
+    serve(new Date().toISOString(), alert("a", "Minor"), alert("b", "Extreme"));
+    render(<App />);
+    await userEvent.click(await screen.findByText("map with 2 alerts"));
+    const extreme = screen.getByRole("button", { name: /Extreme/ });
+
+    await userEvent.click(extreme);
+
+    expect(screen.getByRole("heading", { name: "2 alerts here" })).toBeInTheDocument();
+    expect(screen.queryByText("Extreme event")).not.toBeInTheDocument();
+    expect(screen.getByText("1 alert hidden by the severity filter.")).toBeInTheDocument();
+    expect(extreme).toHaveFocus();
+  });
+
+  it("does not claim there are zero alerts before they load", () => {
+    vi.mocked(fetch).mockReturnValue(new Promise(() => {}));
+    render(<App />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading alerts");
+    expect(screen.getByRole("button", { name: /Severe/ })).toHaveTextContent("–");
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
   });
 
   it("says nothing about the map when every alert has a shape", async () => {
@@ -114,10 +145,10 @@ describe("App", () => {
     expect(screen.queryByRole("heading", { name: /not on the map/ })).not.toBeInTheDocument();
   });
 
-  it("counts alerts with no shape even when their severity is unticked, like the status bar", async () => {
+  it("counts alerts with no shape even when their severity is switched off", async () => {
     serve(new Date().toISOString(), shapeless("a", "Minor"));
     render(<App />);
-    await userEvent.click(await screen.findByRole("checkbox", { name: /Minor/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /Minor/ }));
 
     expect(screen.getByText(/1 alert can’t be shown on the map/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Read it" }));

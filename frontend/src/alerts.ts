@@ -1,14 +1,24 @@
 import type { FeatureCollection, Geometry } from "geojson";
+import type { ColorScheme } from "./colorScheme";
 
 export const SEVERITIES = ["Extreme", "Severe", "Moderate", "Minor", "Unknown"] as const;
 export type Severity = (typeof SEVERITIES)[number];
 
-export const SEVERITY_COLORS: Record<Severity, string> = {
-  Extreme: "#7a0177",
-  Severe: "#d7301f",
-  Moderate: "#f08a24",
-  Minor: "#e9c23f",
-  Unknown: "#7b8794",
+export const SEVERITY_COLORS: Record<ColorScheme, Record<Severity, string>> = {
+  light: {
+    Extreme: "#7a0177",
+    Severe: "#d7301f",
+    Moderate: "#f08a24",
+    Minor: "#e9c23f",
+    Unknown: "#7b8794",
+  },
+  dark: {
+    Extreme: "#e05adf",
+    Severe: "#ff5b47",
+    Moderate: "#ff9f3d",
+    Minor: "#f0d04f",
+    Unknown: "#94a1b0",
+  },
 };
 
 export interface AlertProperties {
@@ -30,6 +40,11 @@ export interface AlertProperties {
 
 export interface AlertCollection extends FeatureCollection<Geometry | null, AlertProperties> {
   last_synced_at: string | null;
+}
+
+export interface Selection {
+  ids: string[];
+  offMap: boolean;
 }
 
 const STALE_AFTER_MINUTES = 5;
