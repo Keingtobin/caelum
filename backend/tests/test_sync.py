@@ -199,5 +199,5 @@ def test_sync_records_the_time(app_engine, alerts):
 def test_full_feed_can_be_synced(app_engine, full_feed):
     alerts = parse_feed(full_feed).alerts
 
-    assert sync(app_engine, alerts) == SyncResult(added=410, updated=0, removed=0, rejected=0)
-    assert sync(app_engine, alerts) == SyncResult(added=0, updated=410, removed=0, rejected=0)
+    assert sync(app_engine, alerts) == SyncResult(added=397, updated=0, removed=0, rejected=0)
+    assert sync(app_engine, alerts) == SyncResult(added=0, updated=397, removed=0, rejected=0)

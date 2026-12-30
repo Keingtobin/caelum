@@ -20,7 +20,6 @@ const NO_ALERTS: AlertCollection = {
   last_synced_at: null,
   features: [],
 };
-const NOTHING_SELECTED: Selection = { ids: [], offMap: false };
 
 export function App() {
   const state = useAlerts();
@@ -28,7 +27,9 @@ export function App() {
   const map = useRef<MapRef>(null);
   const alerts = state.alerts ?? NO_ALERTS;
   const [hidden, setHidden] = useState<ReadonlySet<Severity>>(new Set());
-  const [selection, setSelection] = useState(NOTHING_SELECTED);
+  const [closeUp, setCloseUp] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selection, setSelection] = useState<Selection | null>(null);
 
   const visible = useMemo(
     () => ({
@@ -40,10 +41,11 @@ export function App() {
     [alerts, hidden],
   );
   const unmapped = alerts.features.filter(({ geometry }) => !geometry);
+  const selectedIds = selection?.ids ?? [];
   const selected = alerts.features
     .map(({ properties }) => properties)
-    .filter(({ id }) => selection.ids.includes(id));
-  const listed = selection.offMap
+    .filter(({ id }) => selectedIds.includes(id));
+  const listed = selection?.source === "offMap"
     ? selected
     : selected.filter(({ severity }) => !hidden.has(toSeverity(severity)));
 
@@ -54,10 +56,17 @@ export function App() {
       return next;
     });
   }, []);
-  const selectOnMap = useCallback((ids: string[]) => setSelection({ ids, offMap: false }), []);
-  const clearSelection = useCallback(() => setSelection(NOTHING_SELECTED), []);
+  const selectOnMap = useCallback(
+    (ids: string[], source: "point" | "area") => setSelection({ ids, source, filtered: hidden.size > 0 }),
+    [hidden],
+  );
+  const clearSelection = useCallback(() => setSelection(null), []);
   const showUnmapped = () =>
-    setSelection({ ids: unmapped.map(({ properties }) => properties.id), offMap: true });
+    setSelection({
+      ids: unmapped.map(({ properties }) => properties.id),
+      source: "offMap",
+      filtered: false,
+    });
 
   return (
     <div className="dashboard">
@@ -81,19 +90,31 @@ export function App() {
           <AlertMap
             ref={map}
             alerts={visible}
-            selectedIds={selection.ids}
+            selectedIds={selectedIds}
             scheme={scheme}
+            selecting={selecting}
             onSelect={selectOnMap}
+            onCloseUpChange={setCloseUp}
           />
         </main>
         <aside aria-label="Map tools and alerts">
           <div className="map-tools" role="group" aria-label="Map tools">
+            <div className="mode-switch" role="group" aria-label="Map mode">
+              <button type="button" aria-pressed={!selecting} onClick={() => setSelecting(false)}>Move map</button>
+              <button type="button" aria-pressed={selecting} onClick={() => setSelecting(true)}>Select area</button>
+            </div>
             <span>Zoom</span>
             <button type="button" aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>−</button>
             <button type="button" aria-label="Zoom in" onClick={() => map.current?.zoomIn()}>+</button>
           </div>
+          {closeUp && (
+            <p className="panel-note">
+              Alert borders are approximate and can be off by about 1 km (0.6 mi). If you are near one,
+              check <a href="https://www.weather.gov">weather.gov</a>.
+            </p>
+          )}
           {unmapped.length > 0 && (
-            <p className="unmapped">
+            <p className="panel-note">
               {countAlerts(unmapped.length)} can’t be shown on the map.{" "}
               <button type="button" className="link" onClick={showUnmapped}>
                 Read {unmapped.length === 1 ? "it" : "them"}
@@ -105,6 +126,7 @@ export function App() {
             alerts={listed}
             hiddenCount={selected.length - listed.length}
             scheme={scheme}
+            selecting={selecting}
             onClear={clearSelection}
           />
         </aside>

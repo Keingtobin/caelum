@@ -9,9 +9,11 @@ import Map, {
   type MapLayerMouseEvent,
   type MapRef,
   Source,
+  useMap,
 } from "react-map-gl/maplibre";
 import { type AlertCollection, SEVERITIES, SEVERITY_COLORS } from "./alerts";
 import type { ColorScheme } from "./colorScheme";
+import { type Corner, SelectionBox } from "./SelectionBox";
 
 setWorkerUrl(workerUrl);
 
@@ -22,6 +24,7 @@ const BASEMAP_STYLES: Record<ColorScheme, string> = {
 const SELECTED_COLORS: Record<ColorScheme, string> = { light: "#14213d", dark: "#ffffff" };
 const DARK_LABEL_PAINT = [["text-color", "#e6edf5"], ["text-halo-color", "#0c0c0c"]] as const;
 const CONUS_BOUNDS: [number, number, number, number] = [-125, 24, -66.5, 49.5];
+const CLOSE_UP_ZOOM = 10;
 const FILL_LAYER = "alert-fill";
 
 type FillLayer = Extract<LayerProps, { type: "fill" }>;
@@ -68,6 +71,18 @@ function findLabelLayer(style: StyleSpecification | undefined): string | undefin
   return basemap[basemap.findLastIndex(({ type }) => type !== "symbol") + 1]?.id;
 }
 
+// The dark basemap draws borders above its street names, which would leave the names under the alerts.
+export function raiseStreetNames(map: BasemapMap) {
+  const style = map.getStyle();
+  const labelLayer = findLabelLayer(style);
+  for (const layer of style?.layers ?? []) {
+    if (layer.id === labelLayer) return;
+    if (layer.type === "symbol" && layer["source-layer"] === "transportation_name") {
+      map.moveLayer(layer.id, labelLayer);
+    }
+  }
+}
+
 // The dark basemap's own labels are dark gray, which is unreadable over alerts.
 function brightenLabels(map: BasemapMap) {
   for (const { id, type } of map.getStyle()?.layers ?? []) {
@@ -78,15 +93,43 @@ function brightenLabels(map: BasemapMap) {
   }
 }
 
+function AreaSelection({ onSelect }: { onSelect: (ids: string[]) => void }) {
+  const { current: map } = useMap();
+
+  const selectAlertsIn = (from: Corner, to: Corner) => {
+    if (!map?.getLayer(FILL_LAYER)) return;
+    const features = map.queryRenderedFeatures([from, to], { layers: [FILL_LAYER] });
+    onSelect([...new Set(features.map((feature) => String(feature.properties.id)))]);
+  };
+
+  const pan = (dx: number, dy: number) => map?.panBy([-dx, -dy], { duration: 0 });
+  const zoom = useCallback(
+    (event: WheelEvent) => map?.getCanvasContainer().dispatchEvent(new WheelEvent(event.type, event)),
+    [map],
+  );
+
+  return <SelectionBox onSelect={selectAlertsIn} onPan={pan} onWheel={zoom} />;
+}
+
 interface AlertMapProps {
   ref?: Ref<MapRef>;
   alerts: AlertCollection;
   selectedIds: string[];
   scheme: ColorScheme;
-  onSelect: (ids: string[]) => void;
+  selecting: boolean;
+  onSelect: (ids: string[], source: "point" | "area") => void;
+  onCloseUpChange: (closeUp: boolean) => void;
 }
 
-export function AlertMap({ ref, alerts, selectedIds, scheme, onSelect }: AlertMapProps) {
+export function AlertMap({
+  ref,
+  alerts,
+  selectedIds,
+  scheme,
+  selecting,
+  onSelect,
+  onCloseUpChange,
+}: AlertMapProps) {
   const [labelLayer, setLabelLayer] = useState<string>();
   const [cursor, setCursor] = useState("grab");
 
@@ -98,14 +141,18 @@ export function AlertMap({ ref, alerts, selectedIds, scheme, onSelect }: AlertMa
 
   const selectAlertsAt = useCallback(
     (event: MapLayerMouseEvent) => {
+      if (selecting) return;
       const ids = event.features?.map((feature) => String(feature.properties.id)) ?? [];
-      onSelect([...new Set(ids)]);
+      onSelect([...new Set(ids)], "point");
     },
-    [onSelect],
+    [onSelect, selecting],
   );
 
   const prepareBasemap = ({ target }: { target: BasemapMap }) => {
-    if (scheme === "dark") brightenLabels(target);
+    if (scheme === "dark") {
+      brightenLabels(target);
+      raiseStreetNames(target);
+    }
     setLabelLayer(findLabelLayer(target.getStyle()));
   };
 
@@ -115,7 +162,7 @@ export function AlertMap({ ref, alerts, selectedIds, scheme, onSelect }: AlertMa
       initialViewState={{ bounds: CONUS_BOUNDS, fitBoundsOptions: { padding: 20 } }}
       mapStyle={BASEMAP_STYLES[scheme]}
       minZoom={2}
-      maxZoom={12}
+      maxZoom={19}
       dragRotate={false}
       attributionControl={false}
       interactiveLayerIds={[FILL_LAYER]}
@@ -123,10 +170,13 @@ export function AlertMap({ ref, alerts, selectedIds, scheme, onSelect }: AlertMa
       onMouseEnter={() => setCursor("pointer")}
       onMouseLeave={() => setCursor("grab")}
       onClick={selectAlertsAt}
+      onZoom={({ viewState }) => onCloseUpChange(viewState.zoom >= CLOSE_UP_ZOOM)}
       onStyleData={prepareBasemap}
     >
       <AttributionControl compact customAttribution="Alerts: National Weather Service" />
-      <Source id="alerts" type="geojson" data={drawable as GeoJSON.FeatureCollection}>
+      {selecting && <AreaSelection onSelect={(ids) => onSelect(ids, "area")} />}
+      {/* Any simplification drops the smallest alerts when zoomed out, and selections would miss them. */}
+      <Source id="alerts" type="geojson" tolerance={0} data={drawable as GeoJSON.FeatureCollection}>
         <Layer {...layers.fill} beforeId={labelLayer} />
         <Layer {...layers.line} beforeId={labelLayer} />
         <Layer

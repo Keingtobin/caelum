@@ -88,9 +88,25 @@ button { border: 0; border-radius: 0; background: none; color: inherit; font: in
 .map-tools { flex-shrink: 0; display: flex; align-items: center; height: 48px; padding-left: 16px; }
 .map-tools span { flex: 1; font-weight: 600; }
 .map-tools button { width: 52px; height: 100%; border-left: 1px solid var(--border); font-size: 18px; }
+.map-tools .mode-switch { display: flex; height: 46px; margin-right: 12px; border: 1px solid var(--border); }
+.map-tools .mode-switch button { width: auto; height: 100%; padding: 0 10px; border-left: 0; font-size: 12px; }
+.map-tools .mode-switch button + button { border-left: 1px solid var(--border); }
+.map-tools .mode-switch button[aria-pressed="true"] { background: var(--bar); font-weight: 700; }
 
-.unmapped { padding: 10px 16px; border-top: 1px solid var(--border); }
-.unmapped .link { font-weight: 600; }
+/* react-map-gl sets the cursor inline, so only !important can override it. */
+.workspace .maplibregl-canvas:active { cursor: grabbing !important; }
+
+.selection-overlay { position: absolute; inset: 0; z-index: 1; touch-action: none; cursor: crosshair; }
+.selection-overlay.panning { cursor: grabbing; }
+.selection-box {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid var(--focus);
+  background: color-mix(in srgb, var(--focus) 18%, transparent);
+}
+
+.panel-note { flex-shrink: 0; padding: 10px 16px; border-top: 1px solid var(--border); }
+.panel-note .link { font-weight: 600; }
 
 .bar {
   flex-shrink: 0;

@@ -1,14 +1,24 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AlertCollection } from "./alerts";
+import type { AlertMap } from "./AlertMap";
 import { App } from "./App";
 
 vi.mock("./AlertMap", () => ({
-  AlertMap: ({ alerts, onSelect }: { alerts: AlertCollection; onSelect: (ids: string[]) => void }) => (
-    <button type="button" onClick={() => onSelect(alerts.features.map(({ properties }) => properties.id))}>
-      map with {alerts.features.length} alerts
-    </button>
+  AlertMap: ({ alerts, onSelect, onCloseUpChange, selecting }: ComponentProps<typeof AlertMap>) => (
+    <>
+      <button type="button" onClick={() => onSelect(alerts.features.map(({ properties }) => properties.id), "point")}>
+        map with {alerts.features.length} alerts
+      </button>
+      <button type="button" onClick={() => onSelect(alerts.features.map(({ properties }) => properties.id), "area")}>
+        box with {alerts.features.length} alerts
+      </button>
+      <button type="button" onClick={() => onSelect([], "area")}>empty box</button>
+      <span>{selecting ? "selecting" : "moving"}</span>
+      <button type="button" onClick={() => onCloseUpChange(true)}>move close</button>
+      <button type="button" onClick={() => onCloseUpChange(false)}>move away</button>
+    </>
   ),
 }));
 
@@ -155,6 +165,18 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "1 alert not on the map" })).toBeInTheDocument();
   });
 
+  it("says borders are approximate only while the map is close up", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"));
+    render(<App />);
+    expect(screen.queryByText(/borders are approximate/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "move close" }));
+    expect(screen.getByText(/borders are approximate/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "move away" }));
+    expect(screen.queryByText(/borders are approximate/)).not.toBeInTheDocument();
+  });
+
   it("shows alert text as text, never as HTML", async () => {
     serve(new Date().toISOString(), alert("a", "Severe", "<img src=x onerror=alert(1)>"));
     const { container } = render(<App />);
@@ -162,5 +184,99 @@ describe("App", () => {
 
     expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
     expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("switches between moving the map and selecting an area", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"));
+    render(<App />);
+    const move = screen.getByRole("button", { name: "Move map" });
+    const select = screen.getByRole("button", { name: "Select area" });
+    expect(move).toHaveAttribute("aria-pressed", "true");
+    expect(select).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("moving")).toBeInTheDocument();
+
+    await userEvent.click(select);
+    expect(select).toHaveAttribute("aria-pressed", "true");
+    expect(move).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("selecting")).toBeInTheDocument();
+
+    await userEvent.click(move);
+    expect(move).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("moving")).toBeInTheDocument();
+  });
+
+  it("asks for a box while selecting, until something is selected", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"));
+    render(<App />);
+    expect(screen.getByText("Click the map to see the alerts at that spot.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Select area" }));
+
+    expect(screen.getByText("Drag a box on the map to see the alerts in that area.")).toBeInTheDocument();
+  });
+
+  it("lists the alerts in a dragged area, most severe first", async () => {
+    serve(new Date().toISOString(), alert("a", "Minor"), alert("b", "Extreme"));
+    render(<App />);
+    await userEvent.click(screen.getByRole("button", { name: "Select area" }));
+    await userEvent.click(await screen.findByText("box with 2 alerts"));
+
+    expect(screen.getByRole("heading", { name: "2 alerts in this area" })).toHaveFocus();
+    expect(screen.getAllByText(/ event$/).map((node) => node.textContent)).toEqual(["Extreme event", "Minor event"]);
+  });
+
+  it("says so when a dragged area touches no alerts, and keeps Clear", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"));
+    render(<App />);
+    await userEvent.click(screen.getByRole("button", { name: "Select area" }));
+    await userEvent.click(screen.getByRole("button", { name: "empty box" }));
+
+    expect(screen.getByRole("heading", { name: "0 alerts in this area" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Clear" })).toBeInTheDocument();
+    expect(screen.queryByText(/Click the map/)).not.toBeInTheDocument();
+  });
+
+  it("counts the alerts in an area that the severity filter hides", async () => {
+    serve(new Date().toISOString(), alert("a", "Minor"), alert("b", "Extreme"));
+    render(<App />);
+    await userEvent.click(screen.getByRole("button", { name: "Select area" }));
+    await userEvent.click(await screen.findByText("box with 2 alerts"));
+
+    await userEvent.click(screen.getByRole("button", { name: /Extreme/ }));
+
+    expect(screen.getByRole("heading", { name: "2 alerts in this area" })).toBeInTheDocument();
+    expect(screen.queryByText("Extreme event")).not.toBeInTheDocument();
+    expect(screen.getByText("1 alert hidden by the severity filter.")).toBeInTheDocument();
+  });
+
+  it("says when an area was drawn with a severity switched off, even after it is back on", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"));
+    render(<App />);
+    await screen.findByText("map with 1 alerts");
+    await userEvent.click(screen.getByRole("button", { name: "empty box" }));
+    expect(screen.queryByText(/were left out of this area/)).not.toBeInTheDocument();
+
+    const severe = screen.getByRole("button", { name: /Severe/ });
+    await userEvent.click(severe);
+    await userEvent.click(screen.getByRole("button", { name: "empty box" }));
+    expect(screen.getByText(/were left out of this area/)).toBeInTheDocument();
+
+    await userEvent.click(severe);
+    expect(screen.getByText(/were left out of this area/)).toBeInTheDocument();
+  });
+
+  it("clears an area selection back to nothing selected, keeping the mode", async () => {
+    serve(new Date().toISOString(), alert("a", "Severe"));
+    render(<App />);
+    await userEvent.click(screen.getByRole("button", { name: "Select area" }));
+    await userEvent.click(await screen.findByText("box with 1 alerts"));
+    expect(screen.getByRole("heading", { name: "1 alert in this area" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+
+    expect(screen.queryByRole("heading", { name: /in this area/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
+    expect(screen.getByText("Drag a box on the map to see the alerts in that area.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Select area" })).toHaveAttribute("aria-pressed", "true");
   });
 });

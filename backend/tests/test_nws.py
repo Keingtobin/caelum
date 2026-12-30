@@ -125,11 +125,23 @@ def test_parse_feed_drops_non_actual_alerts(sample_feed):
     assert all(alert.status == "Actual" for alert in alerts)
 
 
+def test_parse_feed_drops_replaced_and_cancelled_alerts(sample_feed):
+    feed = deepcopy(sample_feed)
+    closed = feed["features"][WINTER_STORM_WATCH]["properties"]
+    closed["urgency"] = "Past"
+
+    parsed = parse_feed(feed)
+
+    assert closed["id"] not in {alert.id for alert in parsed.alerts}
+    assert len(parsed.alerts) == len(parse_feed(sample_feed).alerts) - 1
+    assert parsed.skipped_ids == frozenset()
+
+
 def test_parse_feed_parses_full_feed(full_feed):
     alerts = parse_feed(full_feed).alerts
 
     assert len(full_feed["features"]) == 449
-    assert len(alerts) == 410
+    assert len(alerts) == 397
     assert all(isinstance(alert, Alert) for alert in alerts)
 
 

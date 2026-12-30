@@ -44,7 +44,8 @@ export interface AlertCollection extends FeatureCollection<Geometry | null, Aler
 
 export interface Selection {
   ids: string[];
-  offMap: boolean;
+  source: "point" | "area" | "offMap";
+  filtered: boolean;
 }
 
 const STALE_AFTER_MINUTES = 5;

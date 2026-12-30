@@ -128,7 +128,7 @@ def parse_feed(feed: dict[str, Any]) -> ParsedFeed:
     for feature in features:
         try:
             alert = parse_alert(feature)
-            if alert.status == "Actual" and is_conus(alert):
+            if alert.status == "Actual" and alert.urgency != "Past" and is_conus(alert):
                 kept.append(alert)
         except MALFORMED_ALERT_ERRORS as error:
             skipped += 1

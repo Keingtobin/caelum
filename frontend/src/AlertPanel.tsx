@@ -12,12 +12,19 @@ import {
 import type { ColorScheme } from "./colorScheme";
 
 interface AlertPanelProps {
-  selection: Selection;
+  selection: Selection | null;
   alerts: AlertProperties[];
   hiddenCount: number;
   scheme: ColorScheme;
+  selecting: boolean;
   onClear: () => void;
 }
+
+const PLACE_LABELS: Record<Selection["source"], string> = {
+  point: "here",
+  area: "in this area",
+  offMap: "not on the map",
+};
 
 function AlertDetails({ alert, open, scheme }: { alert: AlertProperties; open: boolean; scheme: ColorScheme }) {
   const severity = toSeverity(alert.severity);
@@ -44,12 +51,19 @@ function AlertDetails({ alert, open, scheme }: { alert: AlertProperties; open: b
   );
 }
 
-export function AlertPanel({ selection, alerts, hiddenCount, scheme, onClear }: AlertPanelProps) {
+export function AlertPanel({
+  selection,
+  alerts,
+  hiddenCount,
+  scheme,
+  selecting,
+  onClear,
+}: AlertPanelProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const count = alerts.length + hiddenCount;
 
   useEffect(() => {
-    if (selection.ids.length > 0) heading.current?.focus();
+    if (selection && (selection.source === "area" || selection.ids.length > 0)) heading.current?.focus();
   }, [selection]);
 
   useEffect(() => {
@@ -58,13 +72,17 @@ export function AlertPanel({ selection, alerts, hiddenCount, scheme, onClear }: 
     return () => window.removeEventListener("keydown", clearOnEscape);
   }, [onClear]);
 
-  if (count === 0) {
+  if (!selection || (count === 0 && selection.source !== "area")) {
     return (
       <section className="alerts" aria-labelledby="alerts-heading">
         <header className="bar">
           <h2 id="alerts-heading">Alerts</h2>
         </header>
-        <p className="note">Click the map to see the alerts at that spot.</p>
+        <p className="note">
+          {selecting
+            ? "Drag a box on the map to see the alerts in that area."
+            : "Click the map to see the alerts at that spot."}
+        </p>
       </section>
     );
   }
@@ -73,11 +91,14 @@ export function AlertPanel({ selection, alerts, hiddenCount, scheme, onClear }: 
     <section className="alerts" aria-labelledby="alerts-heading">
       <header className="bar">
         <h2 id="alerts-heading" ref={heading} tabIndex={-1}>
-          {countAlerts(count)} {selection.offMap ? "not on the map" : "here"}
+          {countAlerts(count)} {PLACE_LABELS[selection.source]}
         </h2>
         <button type="button" className="link" onClick={onClear}>Clear</button>
       </header>
       <div className="alert-list">
+        {selection.filtered && selection.source === "area" && (
+          <p className="note">Alerts with a switched-off severity were left out of this area. Switch them on and draw the box again to include them.</p>
+        )}
         {alerts.toSorted(bySeverity).map((alert) => (
           <AlertDetails key={alert.id} alert={alert} open={count === 1} scheme={scheme} />
         ))}
